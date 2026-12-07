@@ -32,7 +32,7 @@ clean:
 
 .PHONY: test
 test: clean bin/checker
-	go test -v ./test/...
+	go test -v ./test/... ./cmd/... ./util/...
 
 .PHONY: lint
 lint:

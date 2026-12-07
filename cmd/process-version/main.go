@@ -159,8 +159,28 @@ func extractInput(source string) error {
 	if err != nil {
 		return errors.Wrap(err, "could not open input")
 	}
+	defer gzipStream.Close()
 
-	uncompressedStream, err := gzip.NewReader(gzipStream)
+	return extractTarGz(gzipStream, source, WORKSPACE)
+}
+
+// containedPath joins name onto base and fails if the result is outside base.
+// Tar entry names come from the package tarball, so the publisher controls
+// them, and filepath.Join resolves ".." instead of rejecting it.
+func containedPath(base, name string) (string, error) {
+	dst := filepath.Join(base, name)
+	rel, err := filepath.Rel(base, dst)
+	if err != nil {
+		return "", err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.New("path is outside the destination directory")
+	}
+	return dst, nil
+}
+
+func extractTarGz(r io.Reader, source, dstDir string) error {
+	uncompressedStream, err := gzip.NewReader(r)
 	if err != nil {
 		return errors.Wrap(err, "could not create reader")
 	}
@@ -173,7 +193,7 @@ func extractInput(source string) error {
 			break
 		}
 		if err != nil {
-			log.Fatalf("ExtractTarGz: Next() failed: %s", err.Error())
+			return errors.Wrap(err, "ExtractTarGz: Next() failed")
 		}
 
 		target := header.Name
@@ -190,10 +210,14 @@ func extractInput(source string) error {
 		case tar.TypeDir:
 			// ignore dirs
 		case tar.TypeReg:
-			if err := os.MkdirAll(path.Join(WORKSPACE, filepath.Dir(target)), 0755); err != nil {
+			dst, err := containedPath(dstDir, target)
+			if err != nil {
+				return errors.Wrapf(err, "ExtractTarGz: refusing entry %q", header.Name)
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 				return errors.Wrap(err, "ExtractTarGz: Mkdir() failed")
 			}
-			outFile, err := os.Create(path.Join(WORKSPACE, target))
+			outFile, err := os.Create(dst)
 			if err != nil {
 				return errors.Wrap(err, "ExtractTarGz: Create() failed")
 			}
